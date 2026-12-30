@@ -1,4 +1,10 @@
-import { useState, type FC } from "react";
+import {TooltipProvider} from "@/components/ui/tooltip";
+import { VectorHost } from "./vector/Studio";
+import {loadResult} from "./vector/open";
+import {processBitmap,type BitmapCard} from "./vector/chat"
+import {attachments,clearFiles,saveFile} from "./vector/files"
+import type { Process, Step } from "@/components/processing";
+import { useEffect, useState, type FC } from "react";
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
@@ -9,14 +15,10 @@ import {
 } from "@assistant-ui/react";
 import { createLocalStorageAdapter } from "@assistant-ui/core/react";
 import { MenuIcon } from "lucide-react";
+import type { Results } from "@/components/logo-results";
 import { Thread } from "@/components/assistant-ui/thread";
 import { ThreadList } from "@/components/assistant-ui/thread-list";
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 
 // ── 本地持久化（localStorage） ────────────────────────────────────────────────
@@ -25,15 +27,46 @@ import { Button } from "@/components/ui/button";
 
 const STORAGE_PREFIX = "logobot:";
 
-// createLocalStorageAdapter 需要异步存储接口，这里包一层浏览器同步 localStorage
+function chatHeaders() {
+  const key = STORAGE_PREFIX + "owner";
+  let owner = localStorage.getItem(key);
+  if (!owner) {
+    owner = crypto.randomUUID();
+    localStorage.setItem(key, owner);
+  }
+  return { "Content-Type": "application/json", "X-Logo-Owner": owner };
+}
+
 const browserStorage = {
   async getItem(key: string) {
     return localStorage.getItem(key);
   },
   async setItem(key: string, value: string) {
-    localStorage.setItem(key, value);
+    try {
+      localStorage.setItem(key, value);
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "QuotaExceededError")) throw e;
+      // Keep the current download available even when browser history storage is full.
+      window.dispatchEvent(new Event("logoman:quota"));
+    }
   },
   async removeItem(key: string) {
+    if (key.startsWith(STORAGE_PREFIX + "messages:")) {
+      const saved=localStorage.getItem(key)||"{}";
+      const repo = JSON.parse(saved);
+      const sessionId = repo.messages?.find(
+        (m: { message: { role: string } }) => m.message.role === "user",
+      )?.message.id;
+      if (sessionId) {
+        const response = await fetch("/chat", {
+          method: "DELETE",
+          headers: chatHeaders(),
+          body: JSON.stringify({ sessionId }),
+        });
+        if (!response.ok) throw new Error("删除对话失败，请重试");
+      }
+      await clearFiles(saved);
+    }
     localStorage.removeItem(key);
   },
 };
@@ -42,8 +75,9 @@ const browserStorage = {
 const titleGenerator = {
   async generateTitle(messages: readonly { role: string; content: readonly unknown[] }[]) {
     const firstUser = messages.find((m) => m.role === "user");
-    const text = (firstUser?.content as { type: string; text?: string }[] | undefined)
-      ?.find((c) => c.type === "text")?.text;
+    const text = (firstUser?.content as { type: string; text?: string }[] | undefined)?.find(
+      (c) => c.type === "text",
+    )?.text;
     return text?.trim().slice(0, 40) || "新对话";
   },
 };
@@ -51,11 +85,26 @@ const titleGenerator = {
 // ── API 类型 ──────────────────────────────────────────────────────────────────
 
 type ApiItem =
+  | { type: "results"; data: Results }
+  | { type: "options"; data: { revision: string; labels: string[] } }
   | { type: "text"; data: string }
-  | { type: "image"; data: string; ext?: string; name?: string }
+  | { type: "image"; data: string; mimeType?: string; ext?: string; name?: string }
   | { type: "file"; data: string; ext?: string; name?: string; mimeType?: string };
 
 // ── ChatModelAdapter ──────────────────────────────────────────────────────────
+
+// A single row is the only layout where “left” and “right” unambiguously select an item.
+function visibleRow() {
+  const panel = Array.from(document.querySelectorAll<HTMLElement>("[data-logo-revision]")).at(-1);
+  if (!panel) return;
+  const cards = Array.from(panel.querySelectorAll<HTMLElement>("[data-logo-id]"));
+  if (cards.length < 2 || cards.some((c) => !c.offsetWidth || c.offsetTop !== cards[0].offsetTop))
+    return;
+  return {
+    revision: panel.dataset.logoRevision,
+    ids: cards.sort((a, b) => a.offsetLeft - b.offsetLeft).map((c) => c.dataset.logoId),
+  };
+}
 
 const logoBotAdapter: ChatModelAdapter = {
   async *run({ messages, abortSignal }) {
@@ -66,36 +115,33 @@ const logoBotAdapter: ChatModelAdapter = {
     const firstUser = messages.find((m) => m.role === "user");
     const sessionId = firstUser?.id ?? crypto.randomUUID();
 
-    // Build history from prior messages (exclude current user turn).
-    // For assistant messages that are pure image/file (no text), inject "[已发送logo]"
-    // so the LLM knows the previous request was fulfilled and "谷歌" after "微信" is a new request.
-    const history = messages
-      .slice(0, -1)
-      .slice(-6)
-      .map((m) => {
-        const textContent = m.content
-          .filter((c) => c.type === "text")
-          .map((c) => (c as { type: "text"; text: string }).text)
-          .join("");
-        const hasMedia =
-          m.role === "assistant" &&
-          m.content.some((c) => c.type === "image" || c.type === "file");
-        const content = textContent || (hasMedia ? "[已发送logo]" : "");
-        return { role: m.role as "user" | "assistant", content };
-      })
-      .filter((m) => m.content.length > 0);
-
+    const attachment=lastUser?.attachments?.[0]
+    const prev=[...messages].reverse().find(m=>m.role==='assistant')
+    const prior=prev?.content.find(p=>p.type==='data'&&p.name==='bitmap')
+    const priorCard=prior?.type==='data'?prior.data as BitmapCard:undefined
+    const input=attachment?{source:attachment.id,name:attachment.name,sharePreview:(attachment as {sharePreview?:boolean}).sharePreview}:priorCard
+    if(input&&!lastUser?.metadata?.custom?.action){
+     yield {content:[{type:'text' as const,text:'正在分析图片和处理要求…'}]}
+     const result=await processBitmap(input,userText,abortSignal,!!attachment)
+     if(result){yield result;return}
+    }
     let resp: Response;
     try {
       resp = await fetch("/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: userText, sessionId, history }),
+        headers: { ...chatHeaders(), Accept: "application/x-ndjson" },
+        body: JSON.stringify({
+          message: userText,
+          sessionId,
+          requestId: lastUser?.id,
+          view: visibleRow(),
+          action: lastUser?.metadata?.custom?.action,
+        }),
         signal: abortSignal,
       });
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
-      throw new Error(`网络连接失败，请检查网络后重试\n\n错误详情：${raw}`);
+      throw new Error(`网络连接失败，请检查网络后重试\n\n错误详情：${raw}`, { cause: e });
     }
 
     if (!resp.ok) {
@@ -111,19 +157,78 @@ const logoBotAdapter: ChatModelAdapter = {
       throw new Error(`${friendly}\n\n错误详情：${detail}`);
     }
 
-    let items: ApiItem[];
+    let items: ApiItem[] | undefined;
+    let process: Process | undefined;
     try {
-      items = await resp.json();
+      if (resp.headers.get("content-type")?.includes("application/x-ndjson") && resp.body) {
+        const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+        const steps = new Map<number, Step>();
+        let pending = "";
+        while (!items) {
+          const { value, done } = await reader.read();
+          if (done) throw new Error("处理过程意外中断");
+          pending += value;
+          const lines = pending.split("\n");
+          pending = lines.pop()!;
+          for (const line of lines) {
+            if (!line) continue;
+            const event = JSON.parse(line);
+            if (event.type === "result") {
+              items = event.items;
+              process = event.process;
+              break;
+            }
+            if (event.type === "progress") {
+              steps.set(event.step.id, event.step);
+              process = { ms: event.ms, steps: [...steps.values()], live: true };
+            }
+          }
+          if (!items && process && lines.length)
+            yield { content: [{ type: "data", name: "process", data: process }] };
+        }
+      } else items = (await resp.json()) as ApiItem[];
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
-      throw new Error(`返回内容解析失败，请稍后重试\n\n错误详情：${raw}`);
+      throw new Error(`返回内容解析失败，请稍后重试\n\n错误详情：${raw}`, { cause: e });
     }
     type Part = NonNullable<ChatModelRunResult["content"]>[number];
+    const result = items.find((i) => i.type === "results");
+    if (result?.data.vectorRequest) {
+      const { id, settings } = result.data.vectorRequest;
+      const c = result.data.items.find((c) => c.id === id);
+      if (c?.raster)
+        try {
+          const file=await loadResult(sessionId,id,result.data.revision,c.name,c.raster,abortSignal)
+          const out=await processBitmap({source:await saveFile(file),name:file.name,settings},userText,abortSignal,true,true)
+          if(out){yield out;return}
+        } catch {
+          items.push({ type: "text", data: "未能读取原始位图，请重试。" });
+        }
+    }
+    const image = items.find((i) => i.type === "image");
     const parts: Part[] = items.flatMap((item): Part[] => {
       if (item.type === "text") return [{ type: "text" as const, text: item.data }];
+      if (item.type === "options")
+        return [{ type: "data" as const, name: "options", data: item.data }];
+      if (item.type === "results") {
+        const download = image && {
+          name: image.name,
+          href: "data:" + image.mimeType + ";base64," + image.data,
+        };
+        return [
+          { type: "data" as const, name: "logos", data: { ...item.data, sessionId, download } },
+        ];
+      }
       if (item.type === "image") {
+        if (result) return [];
         const mime = item.ext === "svg" ? "image/svg+xml" : `image/${item.ext ?? "png"}`;
-        return [{ type: "image" as const, image: `data:${mime};base64,${item.data}`, filename: item.name }];
+        return [
+          {
+            type: "image" as const,
+            image: `data:${mime};base64,${item.data}`,
+            filename: item.name,
+          },
+        ];
       }
       if (item.type === "file") {
         const mime = item.mimeType ?? "application/octet-stream";
@@ -138,6 +243,7 @@ const logoBotAdapter: ChatModelAdapter = {
       }
       return [];
     });
+    if (process) parts.unshift({ type: "data", name: "process", data: process });
     yield { content: parts.length ? parts : [{ type: "text", text: "（没有内容）" }] };
   },
 };
@@ -159,13 +265,15 @@ const suggestionAdapter: SuggestionAdapter = {
 
 const LogoBotWelcome: FC = () => (
   <div className="mb-6 flex flex-col items-center px-4 text-center">
-    <img src="/favicon.svg" alt="Logoman" className="mb-3 h-12 w-12 shrink-0 max-w-none object-contain" />
+    <img
+      src="/favicon.svg"
+      alt="Logoman"
+      className="mb-3 h-12 w-12 shrink-0 max-w-none object-contain"
+    />
     <h1 className="fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold duration-200">
       Logoman
     </h1>
-    <p className="text-muted-foreground mt-2 text-sm">
-      告诉我你需要哪个 logo，格式、颜色、尺寸都能搞
-    </p>
+    <p className="text-muted-foreground mt-2 text-sm">输入品牌、样式和格式，或指定网站查找 Logo</p>
   </div>
 );
 
@@ -174,10 +282,11 @@ const LogoBotWelcome: FC = () => (
 function LogoBotRuntimeProvider({ children }: { children: React.ReactNode }) {
   const runtime = useRemoteThreadListRuntime({
     // 每个线程一个本地 runtime；history 由下方 adapter 的 Provider 按线程注入
-    runtimeHook: () =>
-      useLocalRuntime(logoBotAdapter, {
-        adapters: { suggestion: suggestionAdapter },
-      }),
+    runtimeHook: function useLogoRuntime() {
+      return useLocalRuntime(logoBotAdapter, {
+        adapters: { suggestion: suggestionAdapter,attachments },
+      });
+    },
     adapter: createLocalStorageAdapter({
       storage: browserStorage,
       prefix: STORAGE_PREFIX,
@@ -185,11 +294,7 @@ function LogoBotRuntimeProvider({ children }: { children: React.ReactNode }) {
     }),
   });
 
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      {children}
-    </AssistantRuntimeProvider>
-  );
+  return <AssistantRuntimeProvider runtime={runtime}><TooltipProvider>{children}</TooltipProvider></AssistantRuntimeProvider>;
 }
 
 // ── 侧边栏内容（桌面侧栏 / 移动抽屉共用） ──────────────────────────────────────
@@ -244,8 +349,15 @@ const MobileTopBar: FC = () => {
 // ── App ───────────────────────────────────────────────────────────────────────
 
 export default function App() {
+  const [storageFull, setStorageFull] = useState(false);
+  useEffect(() => {
+    const warn = () => setStorageFull(true);
+    window.addEventListener("logoman:quota", warn);
+    return () => window.removeEventListener("logoman:quota", warn);
+  }, []);
   return (
     <LogoBotRuntimeProvider>
+      <VectorHost />
       {/* 两栏布局：左侧边栏 + 右侧对话区 */}
       <div className="bg-background flex h-dvh overflow-hidden">
         {/* 桌面侧边栏（移动端隐藏） */}
@@ -256,6 +368,11 @@ export default function App() {
         {/* 主内容区 */}
         <main className="flex flex-1 flex-col overflow-hidden">
           <MobileTopBar />
+          {storageFull && (
+            <p role="status" className="bg-amber-50 p-2 text-center text-sm text-amber-900">
+              本地历史记录空间已满，请先下载文件，刷新后新消息可能丢失。
+            </p>
+          )}
           <Thread components={{ Welcome: LogoBotWelcome }} />
         </main>
       </div>

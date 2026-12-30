@@ -1,9 +1,13 @@
-import {
-  ComposerAddAttachment,
-  ComposerAttachments,
-  UserMessageAttachments,
-} from "@/components/assistant-ui/attachment";
+import {BitmapResult} from "@/vector/BitmapResult";
+import {sharedPreviews} from "@/vector/files";
+import {useEffect} from "react";
+import {useAui} from "@assistant-ui/react";
+import { openBitmap } from "@/vector/open";
+import { ImagePlus } from "lucide-react";
+import { Processing } from "@/components/processing";
+import { ComposerAttachments, UserMessageAttachments } from "@/components/assistant-ui/attachment";
 import { File } from "@/components/assistant-ui/file";
+import { LogoResults, TaskOptions } from "@/components/logo-results";
 import { Image } from "@/components/assistant-ui/image";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import {
@@ -73,12 +77,8 @@ export type ThreadComponents = {
   AssistantMessage?: ComponentType | undefined;
   Welcome?: ComponentType | undefined;
   ToolFallback?: ToolCallMessagePartComponent | undefined;
-  ToolGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
-  ReasoningGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
+  ToolGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
+  ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
 };
 
 export type ThreadProps = {
@@ -87,14 +87,12 @@ export type ThreadProps = {
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
-const ThreadComponentsContext =
-  createContext<ThreadComponents>(EMPTY_COMPONENTS);
+const ThreadComponentsContext = createContext<ThreadComponents>(EMPTY_COMPONENTS);
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
 const isNewChatView = (s: AssistantState) =>
-  s.thread.messages.length === 0 &&
-  (!s.thread.isLoading || s.threads.isLoading);
+  s.thread.messages.length === 0 && (!s.thread.isLoading || s.threads.isLoading);
 
 export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS }) => {
   const isEmpty = useAuiState(isNewChatView);
@@ -132,13 +130,8 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <Welcome />
           </AuiIf>
 
-          <div
-            data-slot="aui_message-group"
-            className="mb-14 flex flex-col gap-y-6 empty:hidden"
-          >
-            <ThreadPrimitive.Messages>
-              {() => <ThreadMessage />}
-            </ThreadPrimitive.Messages>
+          <div data-slot="aui_message-group" className="mb-14 flex flex-col gap-y-6 empty:hidden">
+            <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
           </div>
 
           <ThreadPrimitive.ViewportFooter
@@ -211,9 +204,7 @@ const ThreadSuggestionsContainer: FC = () => {
 const ThreadSuggestions: FC = () => {
   return (
     <div className="aui-thread-welcome-suggestions flex w-full flex-wrap items-center justify-center gap-2 px-4">
-      <ThreadPrimitive.Suggestions>
-        {() => <ThreadSuggestionItem />}
-      </ThreadPrimitive.Suggestions>
+      <ThreadPrimitive.Suggestions>{() => <ThreadSuggestionItem />}</ThreadPrimitive.Suggestions>
     </div>
   );
 };
@@ -235,6 +226,21 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC = () => {
+ const aui=useAui()
+ const draft=useAuiState(s=>s.composer.attachments[0])
+ useEffect(()=>{
+ const add=(e:Event,f?:File)=>{
+ if(!f||!f.type.startsWith('image/'))return
+ e.preventDefault();e.stopPropagation()
+ if(document.querySelector('dialog.vx[open]'))openBitmap(f)
+ else void aui.composer().addAttachment(f)
+ }
+ const paste=(e:ClipboardEvent)=>add(e,e.clipboardData?.files[0])
+ const drop=(e:DragEvent)=>add(e,e.dataTransfer?.files[0])
+ const over=(e:DragEvent)=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault()}
+ window.addEventListener("paste",paste,true);window.addEventListener("drop",drop,true);window.addEventListener("dragover",over,true)
+ return ()=>{window.removeEventListener("paste",paste,true);window.removeEventListener("drop",drop,true);window.removeEventListener("dragover",over,true)}
+ },[aui])
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <ComposerPrimitive.AttachmentDropzone asChild>
@@ -243,8 +249,13 @@ const Composer: FC = () => {
           className="bg-background border-border/60 data-[dragging=true]:border-ring data-[dragging=true]:bg-accent/50 focus-within:border-border dark:border-muted-foreground/15 dark:bg-muted/30 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-2 rounded-3xl border p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:border-dashed dark:shadow-none"
         >
           <ComposerAttachments />
+ {draft?.file&&<div className="flex flex-wrap items-center gap-2 px-3 text-xs text-muted-foreground">
+ <span className="max-w-44 truncate">{draft.name}</span>
+ <span>发送文字与区域信息，原图留在本机</span>
+ <label className="flex items-center gap-1" key={draft.name}><input type="checkbox" defaultChecked={sharedPreviews.has(draft.file)} onChange={e=>{if(e.target.checked)sharedPreviews.add(draft.file!);else sharedPreviews.delete(draft.file!)}}/>允许 AI 查看缩略图（含分区和结果复核）</label>
+ <button type="button" className="ml-auto cursor-pointer underline" onClick={()=>openBitmap(draft.file!)}>手动调整</button></div>}
           <ComposerPrimitive.Input
-            placeholder="Send a message..."
+            placeholder={draft?"描述希望怎样处理这张图片…":"输入品牌、版本或添加图片…"}
             className="aui-composer-input placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-2.5 text-sm leading-5 outline-none"
             rows={1}
             autoFocus
@@ -258,9 +269,26 @@ const Composer: FC = () => {
 };
 
 const ComposerAction: FC = () => {
+ const aui=useAui()
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      <ComposerAddAttachment />
+      <label
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        title="点击选择，也可以拖入或粘贴位图"
+      >
+        <ImagePlus size={16} /> 添加图片
+        <input
+          className="sr-only"
+          type="file"
+          aria-label="导入 Logo 位图"
+          accept=".png,.jpg,.jpeg,.bmp,.webp"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void aui.composer().addAttachment(f);
+            e.target.value = "";
+          }}
+        />
+      </label>
       <div className="flex items-center gap-1.5">
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
@@ -387,9 +415,7 @@ const AssistantMessage: FC = () => {
                 );
               case "group-reasoning": {
                 if (ReasoningGroup) {
-                  return (
-                    <ReasoningGroup group={part}>{children}</ReasoningGroup>
-                  );
+                  return <ReasoningGroup group={part}>{children}</ReasoningGroup>;
                 }
                 const running = part.status.type === "running";
                 return (
@@ -416,7 +442,14 @@ const AssistantMessage: FC = () => {
               case "tool-call":
                 return part.toolUI ?? <ToolFallbackComponent {...part} />;
               case "data":
-                return part.dataRendererUI;
+                if(part.name==="bitmap")return <BitmapResult card={part.data}/>;
+                if (part.name === "process") return <Processing process={part.data} />;
+                if (part.name === "options") return <TaskOptions options={part.data} />;
+                return part.name === "logos" ? (
+                  <LogoResults result={part.data} />
+                ) : (
+                  part.dataRendererUI
+                );
               case "indicator":
                 return (
                   <span
@@ -470,10 +503,7 @@ const AssistantActionBar: FC = () => {
       </ActionBarPrimitive.Reload>
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
-          <TooltipIconButton
-            tooltip="More"
-            className="data-[state=open]:bg-accent"
-          >
+          <TooltipIconButton tooltip="More" className="data-[state=open]:bg-accent">
             <MoreHorizontalIcon />
           </TooltipIconButton>
         </ActionBarMorePrimitive.Trigger>
@@ -539,10 +569,7 @@ const UserActionBar: FC = () => {
 
 const EditComposer: FC = () => {
   return (
-    <MessagePrimitive.Root
-      data-slot="aui_edit-composer-wrapper"
-      className="flex flex-col px-2"
-    >
+    <MessagePrimitive.Root data-slot="aui_edit-composer-wrapper" className="flex flex-col px-2">
       <ComposerPrimitive.Root className="aui-edit-composer-root bg-background border-border/60 dark:border-muted-foreground/15 dark:bg-muted/30 ms-auto flex w-full max-w-[85%] flex-col rounded-3xl border shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
         <ComposerPrimitive.Input
           className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base outline-none"
@@ -550,11 +577,7 @@ const EditComposer: FC = () => {
         />
         <div className="aui-edit-composer-footer mx-2.5 mb-2.5 flex items-center gap-1.5 self-end">
           <ComposerPrimitive.Cancel asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 rounded-full px-3.5"
-            >
+            <Button variant="ghost" size="sm" className="h-8 rounded-full px-3.5">
               Cancel
             </Button>
           </ComposerPrimitive.Cancel>
@@ -569,10 +592,7 @@ const EditComposer: FC = () => {
   );
 };
 
-const BranchPicker: FC<BranchPickerPrimitive.Root.Props> = ({
-  className,
-  ...rest
-}) => {
+const BranchPicker: FC<BranchPickerPrimitive.Root.Props> = ({ className, ...rest }) => {
   return (
     <BranchPickerPrimitive.Root
       hideWhenSingleBranch

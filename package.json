@@ -8,17 +8,26 @@
   "scripts": {
     "build": "cd client && npm ci && npm run build",
     "start": "node index.js",
-    "dev": "export $(cat .env | xargs) && concurrently \"node index.js\" \"cd client && npm run dev\""
+    "dev": "export $(cat .env | xargs) && concurrently \"node index.js\" \"cd client && npm run dev\"",
+    "test": "node --test tests/web.test.js tests/dialogue.test.js",
+    "test:dialogue:live": "node --env-file=.env tests/dialogue-live.js",
+    "test:browser": "node tests/browser.js",
+    "test:live": "node --env-file=.env tests/live.js",
+    "test:vector": "node --test tests/vectorizer/engines.test.cjs && npm --prefix client run build && node tests/vectorizer/browser.cjs"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.7.0",
     "@resvg/resvg-js": "^2.6.0",
+    "@xmldom/xmldom": "^0.9.12",
     "express": "^4.18.0",
+    "htmlparser2": "^10.1.0",
+    "ipaddr.js": "^2.5.0",
     "jszip": "^3.10.1",
     "openai": "^4.0.0",
     "sharp": "^0.33.0"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "playwright": "^1.59.1"
   }
 }

@@ -1,0 +1,198 @@
+{
+  "w": 384,
+  "h": 384,
+  "regions": [
+    {
+      "id": 0,
+      "at": [
+        0.20442708333333334,
+        0.19921875
+      ],
+      "area": 65128,
+      "color": "#fefefe",
+      "bounds": [
+        0,
+        0,
+        383,
+        383
+      ],
+      "edge": 1532,
+      "neighbors": {
+        "1": 1292
+      },
+      "parent": -1,
+      "depth": 0,
+      "alpha": 255,
+      "role": "背景",
+      "uncertain": false,
+      "min": [
+        128,
+        128,
+        128
+      ],
+      "max": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": 1,
+      "at": [
+        0.5013020833333334,
+        0.4440104166666667
+      ],
+      "area": 69055,
+      "color": "#010101",
+      "bounds": [
+        31,
+        31,
+        353,
+        353
+      ],
+      "edge": 0,
+      "neighbors": {
+        "0": 1292,
+        "2": 324,
+        "3": 324,
+        "4": 324
+      },
+      "parent": 0,
+      "depth": 1,
+      "alpha": 255,
+      "role": "图形",
+      "uncertain": true,
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "max": [
+        127,
+        127,
+        127
+      ]
+    },
+    {
+      "id": 2,
+      "at": [
+        0.4752604166666667,
+        0.31640625
+      ],
+      "area": 4431,
+      "color": "#fbfbfb",
+      "bounds": [
+        122,
+        101,
+        242,
+        141
+      ],
+      "edge": 0,
+      "neighbors": {
+        "1": 324
+      },
+      "parent": 1,
+      "depth": 2,
+      "alpha": 255,
+      "role": "内部",
+      "uncertain": true,
+      "min": [
+        130,
+        130,
+        130
+      ],
+      "max": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": 3,
+      "at": [
+        0.52734375,
+        0.5013020833333334
+      ],
+      "area": 4425,
+      "color": "#fcfcfc",
+      "bounds": [
+        142,
+        172,
+        262,
+        212
+      ],
+      "edge": 0,
+      "neighbors": {
+        "1": 324
+      },
+      "parent": 1,
+      "depth": 2,
+      "alpha": 255,
+      "role": "内部",
+      "uncertain": true,
+      "min": [
+        129,
+        129,
+        129
+      ],
+      "max": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "id": 4,
+      "at": [
+        0.4752604166666667,
+        0.6861979166666666
+      ],
+      "area": 4417,
+      "color": "#fcfcfc",
+      "bounds": [
+        122,
+        243,
+        242,
+        283
+      ],
+      "edge": 0,
+      "neighbors": {
+        "1": 324
+      },
+      "parent": 1,
+      "depth": 2,
+      "alpha": 255,
+      "role": "内部",
+      "uncertain": true,
+      "min": [
+        129,
+        129,
+        129
+      ],
+      "max": [
+        255,
+        255,
+        255
+      ]
+    }
+  ],
+  "states": [
+    "cutout",
+    "solid",
+    "cutout",
+    "cutout",
+    "cutout"
+  ],
+  "warning": false,
+  "config": {
+    "gap": false,
+    "mode": "structure",
+    "enhance": false,
+    "tolerance": 34,
+    "precision": 1,
+    "dust": 0,
+    "changes": [],
+    "strokes": [],
+    "morph": 0
+  }
+}
